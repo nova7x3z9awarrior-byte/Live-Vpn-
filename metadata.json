@@ -1,0 +1,6 @@
+{
+  "name": "PulseGate",
+  "description": "Automatic fast public VPN client with per-country auto-failover and Quick Settings control panel toggle",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">PulseGate</string>
+    <string name="qs_tile_label">PulseGate VPN</string>
+    <string name="qs_tile_subtitle_off">Tap to connect</string>
+    <string name="qs_tile_subtitle_connecting">Switching fastest…</string>
+    <string name="onboarding_badge">INITIAL SETUP</string>
+    <string name="onboarding_title">Choose Your Default VPN Country</string>
+    <string name="onboarding_subtitle">PulseGate automatically connects to the fastest public server in your chosen country and switches seamlessly if a node drops.</string>
+    <string name="onboarding_continue">Continue to PulseGate</string>
+    <string name="onboarding_auto_switch_note">Auto-failover keeps you connected across fastest nodes</string>
+    <string name="tab_home">Connect</string>
+    <string name="tab_countries">Countries</string>
+    <string name="tab_settings">Controls</string>
+    <string name="status_disconnected">DISCONNECTED</string>
+    <string name="status_fetching">FINDING FASTEST NODES</string>
+    <string name="status_connecting">CONNECTING</string>
+    <string name="status_switching">AUTO-SWITCHING SERVER</string>
+    <string name="status_connected">PROTECTED</string>
+    <string name="status_error">ATTENTION NEEDED</string>
+    <string name="action_connect">Connect Fastest</string>
+    <string name="action_disconnect">Disconnect</string>
+    <string name="action_switch_next">Switch Next Fastest</string>
+    <string name="action_change_country">Change Country</string>
+    <string name="action_refresh_servers">Refresh Live Nodes</string>
+    <string name="action_add_tile">Add Control Panel Shortcut</string>
+    <string name="search_countries_hint">Search country or code…</string>
+    <string name="notification_channel_name">PulseGate VPN Status</string>
+    <string name="notification_channel_desc">Shows active VPN connection and auto-failover state</string>
+    <string name="cd_app_logo">PulseGate logo</string>
+    <string name="cd_connect_toggle">Toggle VPN connection</string>
+    <string name="cd_refresh">Refresh server directory</string>
+    <string name="cd_switch_next">Switch to next fastest server</string>
+</resources>
