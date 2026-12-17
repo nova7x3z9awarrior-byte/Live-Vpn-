@@ -46,7 +46,9 @@ jobs:
             exit 1
           fi
           echo "Using sdkmanager: $SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses
+          # Process substitution avoids a SIGPIPE from "yes" being treated as a
+          # fatal pipeline error after sdkmanager has accepted every licence.
+          "$SDKMANAGER" --licenses < <(yes)
           "$SDKMANAGER" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Make Gradle wrapper executable
