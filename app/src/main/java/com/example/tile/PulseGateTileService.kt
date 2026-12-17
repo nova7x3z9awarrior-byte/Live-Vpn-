@@ -16,7 +16,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+
+private data class TileRenderKey(
+    val phase: VpnConnectionPhase,
+    val selectedCountryCode: String,
+    val selectedCountryName: String,
+    val activeCountryShort: String?,
+    val activePing: Int?,
+    val candidateIndex: Int
+)
 
 class PulseGateTileService : TileService() {
 
@@ -32,9 +43,21 @@ class PulseGateTileService : TileService() {
         super.onStartListening()
         collectorJob?.cancel()
         collectorJob = scope.launch {
-            PulseGateApplication.controller.state.collect {
-                syncTileWithState()
-            }
+            PulseGateApplication.controller.state
+                .map { s ->
+                    TileRenderKey(
+                        phase = s.phase,
+                        selectedCountryCode = s.selectedCountryCode,
+                        selectedCountryName = s.selectedCountryName,
+                        activeCountryShort = s.activeServer?.countryShort,
+                        activePing = s.activeServer?.effectivePingMs,
+                        candidateIndex = s.currentCandidateIndex
+                    )
+                }
+                .distinctUntilChanged()
+                .collect {
+                    syncTileWithState()
+                }
         }
     }
 

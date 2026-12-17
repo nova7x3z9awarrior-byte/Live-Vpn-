@@ -64,12 +64,14 @@ import com.example.ui.components.formatThroughput
 import com.example.ui.components.formatTotalData
 import com.example.ui.theme.LocalPulseGateColors
 import com.example.ui.theme.PureWhite
+import com.example.vpn.TrafficStats
 import com.example.vpn.VpnControllerState
 import kotlinx.coroutines.delay
 
 @Composable
 fun HomeScreen(
     uiState: VpnControllerState,
+    trafficStats: TrafficStats = TrafficStats(),
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit,
     onSwitchNextClick: () -> Unit,
@@ -122,7 +124,7 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Top Header
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -177,7 +179,7 @@ fun HomeScreen(
         }
 
         // Solid Hero Status Card
-        item(key = "hero_card") {
+        item(key = "hero_card", contentType = "hero_card") {
             val statusLabel = when (uiState.phase) {
                 VpnConnectionPhase.DISCONNECTED -> stringResource(R.string.status_disconnected)
                 VpnConnectionPhase.FETCHING_NODES -> stringResource(R.string.status_fetching)
@@ -368,44 +370,12 @@ fun HomeScreen(
         }
 
         // Live Speed & Queue Telemetry
-        item(key = "telemetry_row") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                MetricCard(
-                    label = "Download",
-                    value = formatThroughput(uiState.downloadBytesPerSec),
-                    subtitle = "Total ${formatTotalData(uiState.totalInBytes)}",
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowDownward,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                MetricCard(
-                    label = "Upload",
-                    value = formatThroughput(uiState.uploadBytesPerSec),
-                    subtitle = "Total ${formatTotalData(uiState.totalOutBytes)}",
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
+        item(key = "telemetry_row", contentType = "telemetry_row") {
+            SpeedTelemetryRow(trafficStats = trafficStats)
         }
 
         // Fastest Rank & Failover Card
-        item(key = "failover_row") {
+        item(key = "failover_row", contentType = "failover_row") {
             val active = uiState.activeServer
             val queueTotal = uiState.candidateQueue.size
             val queueValue = if (active != null && queueTotal > 0) {
@@ -459,7 +429,7 @@ fun HomeScreen(
         }
 
         // Selected Country Quick-Switch Strip
-        item(key = "selected_country_card") {
+        item(key = "selected_country_card", contentType = "country_card") {
             Surface(
                 onClick = onChangeCountryClick,
                 color = MaterialTheme.colorScheme.surface,
@@ -506,7 +476,7 @@ fun HomeScreen(
         }
 
         // Quick Settings Control Panel Shortcut Card
-        item(key = "qs_tile_card") {
+        item(key = "qs_tile_card", contentType = "qs_tile_card") {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = MaterialTheme.shapes.medium,
@@ -599,4 +569,41 @@ private fun SessionTimerText(
         style = MaterialTheme.typography.labelMedium,
         color = color
     )
+}
+
+@Composable
+private fun SpeedTelemetryRow(trafficStats: TrafficStats) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        MetricCard(
+            label = "Download",
+            value = formatThroughput(trafficStats.downloadBytesPerSec),
+            subtitle = "Total ${formatTotalData(trafficStats.totalInBytes)}",
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowDownward,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            },
+            modifier = Modifier.weight(1f)
+        )
+        MetricCard(
+            label = "Upload",
+            value = formatThroughput(trafficStats.uploadBytesPerSec),
+            subtitle = "Total ${formatTotalData(trafficStats.totalOutBytes)}",
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowUpward,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+            },
+            modifier = Modifier.weight(1f)
+        )
+    }
 }

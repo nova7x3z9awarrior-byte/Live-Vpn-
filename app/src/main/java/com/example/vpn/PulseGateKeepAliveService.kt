@@ -20,13 +20,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-/**
- * Foreground monitor service that immediately calls startForeground() on launch so Android's
- * 5-second FGS contract is always satisfied during node probing, slow handshakes, and
- * automatic multi-node failover—even when launched from the Quick Settings Tile in background.
- */
+private data class KeepAliveRenderKey(
+    val phase: VpnConnectionPhase,
+    val selectedCountryCode: String,
+    val selectedCountryName: String,
+    val activeIp: String?,
+    val activeCountryShort: String?,
+    val activeCountryLong: String?,
+    val activePing: Int?,
+    val candidateIndex: Int
+)
+
 class PulseGateKeepAliveService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -55,18 +63,33 @@ class PulseGateKeepAliveService : Service() {
 
         if (stateJob == null) {
             stateJob = scope.launch {
-                PulseGateApplication.controller.state.collect { state ->
-                    when (state.phase) {
-                        VpnConnectionPhase.DISCONNECTED,
-                        VpnConnectionPhase.ERROR -> {
-                            stopForegroundAndSelf()
-                        }
-                        else -> {
-                            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                            manager.notify(NOTIFICATION_ID, buildNotification(state))
+                PulseGateApplication.controller.state
+                    .map { s ->
+                        KeepAliveRenderKey(
+                            phase = s.phase,
+                            selectedCountryCode = s.selectedCountryCode,
+                            selectedCountryName = s.selectedCountryName,
+                            activeIp = s.activeServer?.ip,
+                            activeCountryShort = s.activeServer?.countryShort,
+                            activeCountryLong = s.activeServer?.countryLong,
+                            activePing = s.activeServer?.effectivePingMs,
+                            candidateIndex = s.currentCandidateIndex
+                        )
+                    }
+                    .distinctUntilChanged()
+                    .collect { key ->
+                        when (key.phase) {
+                            VpnConnectionPhase.DISCONNECTED,
+                            VpnConnectionPhase.ERROR -> stopForegroundAndSelf()
+                            else -> {
+                                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                                manager.notify(
+                                    NOTIFICATION_ID,
+                                    buildNotification(PulseGateApplication.controller.state.value)
+                                )
+                            }
                         }
                     }
-                }
             }
         }
         return START_NOT_STICKY

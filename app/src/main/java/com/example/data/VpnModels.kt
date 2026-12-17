@@ -1,7 +1,9 @@
 package com.example.data
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
+@Immutable
 @Serializable
 data class VpnServer(
     val hostName: String,
@@ -34,6 +36,7 @@ data class CachedDirectory(
     val servers: List<VpnServer>
 )
 
+@Immutable
 data class CountrySummary(
     val countryCode: String,
     val countryName: String,
@@ -54,6 +57,7 @@ enum class VpnConnectionPhase {
     ERROR
 }
 
+@Immutable
 data class FailoverLogEntry(
     val id: Long,
     val timestampEpochMs: Long,
@@ -62,6 +66,7 @@ data class FailoverLogEntry(
     val isSuccess: Boolean = false
 )
 
+@Immutable
 data class UserPreferences(
     val hasCompletedSetup: Boolean = false,
     val selectedCountryCode: String = COUNTRY_AUTO,

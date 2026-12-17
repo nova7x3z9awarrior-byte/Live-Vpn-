@@ -148,7 +148,7 @@ fun OnboardingScreen(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                item(key = "onboarding_intro") {
+                item(key = "onboarding_intro", contentType = "intro") {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(bottom = 4.dp)
@@ -191,7 +191,7 @@ fun OnboardingScreen(
                         }
                     }
                 }
-                item(key = UserPreferences.COUNTRY_AUTO) {
+                item(key = UserPreferences.COUNTRY_AUTO, contentType = "country_card") {
                     val isSelected = selectedCode == UserPreferences.COUNTRY_AUTO
                     OnboardingCountryItem(
                         flagEmoji = "\uD83C\uDF10",
@@ -208,7 +208,7 @@ fun OnboardingScreen(
                 }
 
                 if (uiState.isRefreshingDirectory && countries.isEmpty()) {
-                    item(key = "loading_countries") {
+                    item(key = "loading_countries", contentType = "status_card") {
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             shape = MaterialTheme.shapes.medium,
@@ -229,7 +229,7 @@ fun OnboardingScreen(
                         }
                     }
                 } else if (countries.isEmpty() && !uiState.isRefreshingDirectory) {
-                    item(key = "empty_countries") {
+                    item(key = "empty_countries", contentType = "status_card") {
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             shape = MaterialTheme.shapes.medium,
@@ -247,8 +247,16 @@ fun OnboardingScreen(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(32.dp)
                                 )
+                                val emptyText = when {
+                                    searchQuery.isNotBlank() ->
+                                        "No matching countries found. You can continue with Fastest Global or clear search."
+                                    !uiState.errorMessage.isNullOrBlank() ->
+                                        "Could not load directory (${uiState.errorMessage}). You can retry sync or continue with Fastest Global."
+                                    else ->
+                                        "No countries loaded yet. Tap Retry Sync or continue with Fastest Global."
+                                }
                                 Text(
-                                    text = "No matching countries found. You can continue with Fastest Global or refresh.",
+                                    text = emptyText,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -259,7 +267,11 @@ fun OnboardingScreen(
                         }
                     }
                 } else {
-                    items(countries, key = { it.countryCode }) { country ->
+                    items(
+                        items = countries,
+                        key = { it.countryCode },
+                        contentType = { "country_card" }
+                    ) { country ->
                         val isSelected = selectedCode.equals(country.countryCode, ignoreCase = true)
                         OnboardingCountryItem(
                             flagEmoji = country.flagEmoji,
@@ -276,7 +288,7 @@ fun OnboardingScreen(
                     }
                 }
 
-                item { Spacer(modifier = Modifier.height(12.dp)) }
+                item(key = "bottom_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(12.dp)) }
             }
 
             // Solid bottom action bar

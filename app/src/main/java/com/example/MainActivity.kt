@@ -70,6 +70,8 @@ import com.example.ui.screens.ControlsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.theme.PulseGateTheme
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -98,9 +100,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val viewModel: MainViewModel = viewModel()
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val darkThemeEnabled by remember(viewModel) {
+                viewModel.uiState.map { it.darkThemeEnabled }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = true)
 
-            PulseGateTheme(darkTheme = uiState.darkThemeEnabled) {
+            PulseGateTheme(darkTheme = darkThemeEnabled) {
                 PulseGateRoot(viewModel = viewModel)
             }
         }
@@ -180,7 +184,9 @@ private fun PulseGateRoot(viewModel: MainViewModel) {
     }
 
     val navController = rememberNavController()
-    val startDestination: Any = if (uiState.hasCompletedSetup) HomeRoute else OnboardingRoute
+    val startDestination: Any = remember(uiState.setupLoaded) {
+        if (uiState.hasCompletedSetup) HomeRoute else OnboardingRoute
+    }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val isOnOnboarding = currentDestination?.hasRoute<OnboardingRoute>() == true || !uiState.hasCompletedSetup
@@ -322,8 +328,10 @@ private fun PulseGateRoot(viewModel: MainViewModel) {
                             }
 
                             composable<HomeRoute> {
+                                val trafficStats by viewModel.trafficStats.collectAsStateWithLifecycle()
                                 HomeScreen(
                                     uiState = uiState,
+                                    trafficStats = trafficStats,
                                     onConnectClick = triggerVpnConnect,
                                     onDisconnectClick = viewModel::disconnect,
                                     onSwitchNextClick = viewModel::switchToNextFastest,

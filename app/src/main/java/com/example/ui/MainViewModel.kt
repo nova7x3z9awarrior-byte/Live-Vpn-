@@ -12,12 +12,17 @@ import com.example.PulseGateApplication
 import com.example.R
 import com.example.data.CountrySummary
 import com.example.tile.PulseGateTileService
+import com.example.vpn.TrafficStats
 import com.example.vpn.VpnControllerState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 class MainViewModel : ViewModel() {
@@ -25,6 +30,7 @@ class MainViewModel : ViewModel() {
     private val controller = PulseGateApplication.controller
 
     val uiState: StateFlow<VpnControllerState> = controller.state
+    val trafficStats: StateFlow<TrafficStats> = controller.trafficStats
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -33,21 +39,26 @@ class MainViewModel : ViewModel() {
     val tilePromptMessage: StateFlow<String?> = _tilePromptMessage.asStateFlow()
 
     val filteredCountries: StateFlow<List<CountrySummary>> =
-        combine(controller.state, _searchQuery) { state, query ->
+        combine(
+            controller.state.map { it.countries }.distinctUntilChanged(),
+            _searchQuery
+        ) { countries, query ->
             val trimmed = query.trim()
             if (trimmed.isEmpty()) {
-                state.countries
+                countries
             } else {
-                state.countries.filter { country ->
+                countries.filter { country ->
                     country.countryName.contains(trimmed, ignoreCase = true) ||
                         country.countryCode.contains(trimmed, ignoreCase = true)
                 }
             }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = emptyList()
-        )
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
+            )
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query

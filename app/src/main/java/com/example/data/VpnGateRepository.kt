@@ -6,6 +6,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.InetSocketAddress
@@ -15,15 +16,28 @@ import java.util.concurrent.TimeUnit
 class VpnGateRepository(
     private val preferencesRepository: PreferencesRepository
 ) {
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private val dohDns by lazy { DohDns() }
 
-    private val apiEndpoints = listOf(
-        "https://www.vpngate.net/api/iphone/",
-        "https://download.vpngate.jp/api/iphone/"
+    private val httpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(dohDns)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+
+    private val cdnAndMirrorEndpoints = listOf(
+        "https://download.vpngate.jp/api/iphone/",
+        "https://cdn.jsdelivr.net/gh/GeorgeXie2333/vpngate-list-mirror@latest/data/vpngate.csv",
+        "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/data/vpngate.csv",
+        "https://cdn.jsdelivr.net/gh/GeorgeXie2333/vpngate-list-mirror@latest/vpngate.csv",
+        "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/vpngate.csv"
+    )
+
+    private val mirrorDirectoryEndpoints = listOf(
+        "https://raw.githubusercontent.com/kusrabyzarc/vpngate-daily-mirrors/main/mirrors.csv",
+        "https://cdn.jsdelivr.net/gh/kusrabyzarc/vpngate-daily-mirrors@latest/mirrors.csv"
     )
 
     suspend fun fetchServers(forceRefresh: Boolean = false): Result<List<VpnServer>> =
@@ -39,74 +53,203 @@ class VpnGateRepository(
             }
 
             var lastError: Throwable? = null
-            for (url in apiEndpoints) {
-                try {
-                    val request = Request.Builder()
-                        .url(url)
-                        .header("User-Agent", "PulseGateAndroid/1.0")
-                        .build()
 
-                    httpClient.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) {
-                            lastError = IllegalStateException("HTTP ${response.code} from relay index")
-                            return@use
-                        }
-                        val body = response.body?.string()
-                        if (body.isNullOrBlank()) {
-                            lastError = IllegalStateException("Empty response from relay index")
-                            return@use
-                        }
-                        val parsed = parseVpnGateCsv(body)
-                        if (parsed.isNotEmpty()) {
-                            preferencesRepository.saveCachedDirectory(
-                                CachedDirectory(
-                                    fetchedAtEpochMs = System.currentTimeMillis(),
-                                    servers = parsed
-                                )
-                            )
-                            return@withContext Result.success(parsed)
-                        } else {
-                            lastError = IllegalStateException("No OpenVPN nodes parsed")
-                        }
-                    }
-                } catch (t: Throwable) {
-                    lastError = t
+            // 1. Race primary VPNGate API against CDN/GitHub mirrors concurrently so ISP blocks never stall startup
+            val tieredResult = coroutineScope {
+                val directJob = async { fetchCsvFromUrl("https://www.vpngate.net/api/iphone/") }
+                val mirrorJob = async { fetchFirstSuccessfulFeed(cdnAndMirrorEndpoints) }
+
+                val directFast = withTimeoutOrNull(2600L) {
+                    directJob.await()
+                }
+                if (directFast != null && directFast.isSuccess) {
+                    mirrorJob.cancel()
+                    return@coroutineScope directFast
+                }
+
+                val mirrorResult = mirrorJob.await()
+                if (mirrorResult.isSuccess) {
+                    directJob.cancel()
+                    return@coroutineScope mirrorResult
+                }
+
+                val directLate = runCatching { directJob.await() }.getOrNull()
+                if (directLate != null && directLate.isSuccess) {
+                    return@coroutineScope directLate
+                }
+
+                directLate ?: directFast ?: mirrorResult
+            }
+
+            if (tieredResult.isSuccess) {
+                val list = tieredResult.getOrThrow()
+                preferencesRepository.saveCachedDirectory(
+                    CachedDirectory(
+                        fetchedAtEpochMs = System.currentTimeMillis(),
+                        servers = list
+                    )
+                )
+                return@withContext Result.success(list)
+            } else {
+                lastError = tieredResult.exceptionOrNull()
+            }
+
+            // 2. Discover dynamic official VPNGate mirrors from daily mirror feed if primary & CDN mirrors both fail
+            val dynamicMirrors = fetchDynamicMirrorUrls()
+            if (dynamicMirrors.isNotEmpty()) {
+                val mirrorUrls = dynamicMirrors.take(5).map { "${it.trimEnd('/')}/api/iphone/" }
+                val dynamicResult = fetchFirstSuccessfulFeed(mirrorUrls)
+                if (dynamicResult.isSuccess) {
+                    val list = dynamicResult.getOrThrow()
+                    preferencesRepository.saveCachedDirectory(
+                        CachedDirectory(
+                            fetchedAtEpochMs = System.currentTimeMillis(),
+                            servers = list
+                        )
+                    )
+                    return@withContext Result.success(list)
+                } else {
+                    lastError = dynamicResult.exceptionOrNull() ?: lastError
                 }
             }
 
-            // Fallback to stale cache if network fetch failed
+            // 3. Fallback to stale cache if all network fetches failed
             val staleCache = preferencesRepository.loadCachedDirectory()
             if (staleCache != null && staleCache.servers.isNotEmpty()) {
                 return@withContext Result.success(staleCache.servers)
             }
 
-            Result.failure(lastError ?: IllegalStateException("Unable to reach public VPN directory"))
+            Result.failure(
+                lastError ?: IllegalStateException(
+                    "Unable to reach VPN server directory. Check internet connection and tap Retry."
+                )
+            )
         }
 
-    fun buildCountrySummaries(servers: List<VpnServer>): List<CountrySummary> {
-        val grouped = servers.groupBy { it.countryShort.uppercase() }
-        return grouped.mapNotNull { (code, list) ->
-            if (code.isBlank() || list.isEmpty()) return@mapNotNull null
-            val sorted = rankServersByStaticMetrics(list)
-            val best = sorted.first()
-            val minPing = sorted.mapNotNull {
-                val p = it.pingMs
-                if (p in 1..2000) p else null
-            }.minOrNull() ?: 999
-            CountrySummary(
-                countryCode = code,
-                countryName = best.countryLong.ifBlank { code },
-                flagEmoji = countryCodeToFlag(code),
-                serverCount = sorted.size,
-                bestSpeedMbps = best.speedMbps,
-                bestPingMs = minPing,
-                topServers = sorted
+    private suspend fun fetchFirstSuccessfulFeed(urls: List<String>): Result<List<VpnServer>> =
+        coroutineScope {
+            val channel = kotlinx.coroutines.channels.Channel<Result<List<VpnServer>>>(urls.size)
+            val jobs = urls.map { url ->
+                async {
+                    val res = fetchCsvFromUrl(url)
+                    channel.trySend(res)
+                }
+            }
+            var lastFailure: Result<List<VpnServer>> = Result.failure(
+                IllegalStateException("No mirror feeds available")
             )
-        }.sortedWith(
-            compareByDescending<CountrySummary> { it.bestSpeedMbps }
-                .thenByDescending { it.serverCount }
-        )
+            repeat(urls.size) {
+                val result = channel.receive()
+                if (result.isSuccess) {
+                    jobs.forEach { it.cancel() }
+                    channel.close()
+                    return@coroutineScope result
+                } else {
+                    lastFailure = result
+                }
+            }
+            channel.close()
+            lastFailure
+        }
+
+    private suspend fun fetchCsvFromUrl(url: String): Result<List<VpnServer>> =
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "PulseGateAndroid/1.0")
+                .build()
+
+            val call = httpClient.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.success(Result.failure(e)))
+                    }
+                }
+
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    val outcome: Result<List<VpnServer>> = try {
+                        response.use { res ->
+                            if (!res.isSuccessful) {
+                                Result.failure(IllegalStateException("HTTP ${res.code} from relay index"))
+                            } else {
+                                val body = res.body?.string()
+                                if (body.isNullOrBlank()) {
+                                    Result.failure(IllegalStateException("Empty response from relay index"))
+                                } else {
+                                    val parsed = parseVpnGateCsv(body)
+                                    if (parsed.isNotEmpty()) {
+                                        Result.success(parsed)
+                                    } else {
+                                        Result.failure(IllegalStateException("No OpenVPN nodes found in feed"))
+                                    }
+                                }
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        Result.failure(t)
+                    }
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.success(outcome))
+                    }
+                }
+            })
+        }
+
+    private fun fetchDynamicMirrorUrls(): List<String> {
+        val urls = linkedSetOf<String>()
+        for (feed in mirrorDirectoryEndpoints) {
+            try {
+                val request = Request.Builder()
+                    .url(feed)
+                    .header("User-Agent", "PulseGateAndroid/1.0")
+                    .build()
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use
+                    val text = response.body?.string() ?: return@use
+                    val regex = Regex("""https://[^\s,"']+""")
+                    regex.findAll(text).forEach { match ->
+                        val url = match.value.trim()
+                        if (!url.contains("github.com") && !url.contains("vpngate.net")) {
+                            urls.add(url.substringBefore("/en").substringBefore("/api"))
+                        }
+                    }
+                }
+                if (urls.isNotEmpty()) break
+            } catch (_: Throwable) {
+                // Try next mirror feed
+            }
+        }
+        return urls.toList()
     }
+
+    suspend fun buildCountrySummaries(servers: List<VpnServer>): List<CountrySummary> =
+        withContext(Dispatchers.Default) {
+            val grouped = servers.groupBy { it.countryShort.uppercase() }
+            grouped.mapNotNull { (code, list) ->
+                if (code.isBlank() || list.isEmpty()) return@mapNotNull null
+                val sorted = rankServersByStaticMetrics(list)
+                val best = sorted.first()
+                val minPing = sorted.mapNotNull {
+                    val p = it.pingMs
+                    if (p in 1..2000) p else null
+                }.minOrNull() ?: 999
+                CountrySummary(
+                    countryCode = code,
+                    countryName = best.countryLong.ifBlank { code },
+                    flagEmoji = countryCodeToFlag(code),
+                    serverCount = sorted.size,
+                    bestSpeedMbps = best.speedMbps,
+                    bestPingMs = minPing,
+                    topServers = sorted
+                )
+            }.sortedWith(
+                compareByDescending<CountrySummary> { it.bestSpeedMbps }
+                    .thenByDescending { it.serverCount }
+            )
+        }
 
     /**
      * Ranks nodes within a country and probes the top candidates concurrently over TCP
@@ -133,14 +276,13 @@ class VpnGateRepository(
             return@withContext staticallyRanked
         }
 
-        // Probe top 16 candidates concurrently with hard timeout per probe so ranking stays snappy
         val probeSlice = staticallyRanked.take(16)
         val remainder = staticallyRanked.drop(16)
 
         val probed = coroutineScope {
             probeSlice.map { server ->
                 async {
-                    val tcpLatency = kotlinx.coroutines.withTimeoutOrNull(2200L) {
+                    val tcpLatency = withTimeoutOrNull(2200L) {
                         measureTcpLatencyMs(server.ip, server.port)
                     }
                     server.copy(measuredLatencyMs = tcpLatency)
@@ -155,8 +297,6 @@ class VpnGateRepository(
                     .thenByDescending { it.speedBps }
             )
 
-        // Keep UDP servers (cannot be TCP-socket probed reliably) behind verified fast TCP servers
-        // or ahead if TCP probes all failed due to local firewall
         val udpOrUnverified = probed.filter { it.measuredLatencyMs == null }
 
         if (reachableTcp.isNotEmpty()) {
@@ -199,12 +339,10 @@ class VpnGateRepository(
         val rawConfig = String(rawBytes, Charsets.UTF_8)
         val lines = rawConfig.lines().toMutableList()
 
-        // Ensure VPNGate configs don't block on interactive auth or DNS leaks
         val hasAuthUserPass = lines.any { it.trim().startsWith("auth-user-pass") }
         if (!hasAuthUserPass) {
             lines.add("auth-user-pass")
         }
-        // Speed up failure detection so auto-failover reacts quickly on dead nodes
         if (lines.none { it.trim().startsWith("connect-retry-max") }) {
             lines.add("connect-retry-max 1")
         }
@@ -221,13 +359,15 @@ class VpnGateRepository(
         for (rawLine in csv.lineSequence()) {
             val line = rawLine.trim()
             if (line.isEmpty() || line.startsWith("*")) continue
-            if (line.startsWith("#")) {
-                if (line.contains("HostName", ignoreCase = true)) {
+
+            if (!headerReached) {
+                val lower = line.lowercase()
+                if (lower.contains("hostname") && lower.contains("openvpn_configdata_base64")) {
                     headerReached = true
                 }
                 continue
             }
-            if (!headerReached) continue
+            if (line.startsWith("#")) continue
 
             val cols = parseCsvRow(line)
             if (cols.size < 15) continue
@@ -274,7 +414,11 @@ class VpnGateRepository(
 
     private fun extractRemoteEndpoint(base64Config: String): Pair<Int, String> {
         return try {
-            val decoded = String(Base64.decode(base64Config, Base64.DEFAULT), Charsets.UTF_8)
+            // Only decode the first ~1024 base64 chars where remote/proto headers live (before certs)
+            val prefixLen = base64Config.length.coerceAtMost(1024)
+            val alignedLen = prefixLen - (prefixLen % 4)
+            val slice = if (alignedLen >= 4) base64Config.substring(0, alignedLen) else base64Config
+            val decoded = String(Base64.decode(slice, Base64.DEFAULT), Charsets.UTF_8)
             var port = 1194
             var proto = "udp"
             for (line in decoded.lineSequence()) {
@@ -283,7 +427,7 @@ class VpnGateRepository(
                     val value = trimmed.substringAfter(" ").trim().lowercase()
                     if (value.startsWith("tcp")) proto = "tcp" else if (value.startsWith("udp")) proto = "udp"
                 } else if (trimmed.startsWith("remote ", ignoreCase = true)) {
-                    val parts = trimmed.split(Regex("\\s+"))
+                    val parts = trimmed.split(' ')
                     if (parts.size >= 3) {
                         port = parts[2].toIntOrNull() ?: port
                     }

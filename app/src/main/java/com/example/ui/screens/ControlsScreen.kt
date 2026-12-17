@@ -56,7 +56,7 @@ fun ControlsScreen(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             Column {
                 Text(
                     text = "Controls & Failover",
@@ -72,7 +72,7 @@ fun ControlsScreen(
         }
 
         // Control Panel Quick Settings Tile
-        item(key = "control_panel_card") {
+        item(key = "control_panel_card", contentType = "control_panel_card") {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = MaterialTheme.shapes.medium,
@@ -136,7 +136,7 @@ fun ControlsScreen(
         }
 
         // Settings Switches Card
-        item(key = "failover_settings") {
+        item(key = "failover_settings", contentType = "settings_card") {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = MaterialTheme.shapes.medium,
@@ -175,7 +175,7 @@ fun ControlsScreen(
         }
 
         // Live Failover Activity Log Header
-        item(key = "logs_header") {
+        item(key = "logs_header", contentType = "logs_header") {
             Text(
                 text = "Live Auto-Switch Activity",
                 style = MaterialTheme.typography.titleLarge,
@@ -184,7 +184,7 @@ fun ControlsScreen(
         }
 
         if (uiState.failoverLogs.isEmpty()) {
-            item(key = "logs_empty") {
+            item(key = "logs_empty", contentType = "logs_empty") {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = MaterialTheme.shapes.medium,
@@ -200,12 +200,16 @@ fun ControlsScreen(
                 }
             }
         } else {
-            items(uiState.failoverLogs, key = { it.id }) { entry ->
+            items(
+                items = uiState.failoverLogs,
+                key = { it.id },
+                contentType = { "log_row" }
+            ) { entry ->
                 FailoverLogRow(entry = entry)
             }
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
+        item(key = "bottom_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(12.dp)) }
     }
 }
 

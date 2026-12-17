@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import com.example.data.CountrySummary
 import com.example.data.VpnConnectionPhase
@@ -13,6 +14,7 @@ import com.example.ui.screens.ControlsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.theme.PulseGateTheme
+import com.example.vpn.TrafficStats
 import com.example.vpn.VpnControllerState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -112,6 +114,12 @@ class PulseGateUiRobolectricTest {
                         allServers = listOf(sampleServer),
                         connectedSinceEpochMs = System.currentTimeMillis() - 5000L
                     ),
+                    trafficStats = TrafficStats(
+                        downloadBytesPerSec = 2_621_440L,
+                        uploadBytesPerSec = 524_288L,
+                        totalInBytes = 10_485_760L,
+                        totalOutBytes = 2_097_152L
+                    ),
                     onConnectClick = {},
                     onDisconnectClick = {},
                     onSwitchNextClick = { switchClicked = true },
@@ -125,6 +133,7 @@ class PulseGateUiRobolectricTest {
         composeRule.onNodeWithText("PROTECTED").assertIsDisplayed()
         composeRule.onNodeWithTag("switch_next_button").performClick()
         assertTrue(switchClicked)
+        composeRule.onNodeWithText("2.50 MB/s").performScrollTo().assertIsDisplayed()
     }
 
     @Test

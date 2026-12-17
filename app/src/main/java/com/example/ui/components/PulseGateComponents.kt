@@ -1,7 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,58 +54,55 @@ fun PulseGateLogoMark(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(size * 0.2f),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = this.size.width
-                val h = this.size.height
+                .padding(size * 0.2f)
+                .drawWithCache {
+                    val w = this.size.width
+                    val h = this.size.height
 
-                val shieldPath = Path().apply {
-                    moveTo(w * 0.5f, h * 0.04f)
-                    lineTo(w * 0.92f, h * 0.22f)
-                    lineTo(w * 0.92f, h * 0.52f)
-                    cubicTo(w * 0.92f, h * 0.76f, w * 0.72f, h * 0.91f, w * 0.5f, h * 0.97f)
-                    cubicTo(w * 0.28f, h * 0.91f, w * 0.08f, h * 0.76f, w * 0.08f, h * 0.52f)
-                    lineTo(w * 0.08f, h * 0.22f)
-                    close()
+                    val shieldPath = Path().apply {
+                        moveTo(w * 0.5f, h * 0.04f)
+                        lineTo(w * 0.92f, h * 0.22f)
+                        lineTo(w * 0.92f, h * 0.52f)
+                        cubicTo(w * 0.92f, h * 0.76f, w * 0.72f, h * 0.91f, w * 0.5f, h * 0.97f)
+                        cubicTo(w * 0.28f, h * 0.91f, w * 0.08f, h * 0.76f, w * 0.08f, h * 0.52f)
+                        lineTo(w * 0.08f, h * 0.22f)
+                        close()
+                    }
+                    val boltPath = Path().apply {
+                        moveTo(w * 0.56f, h * 0.23f)
+                        lineTo(w * 0.34f, h * 0.54f)
+                        lineTo(w * 0.52f, h * 0.54f)
+                        lineTo(w * 0.44f, h * 0.79f)
+                        lineTo(w * 0.67f, h * 0.46f)
+                        lineTo(w * 0.49f, h * 0.46f)
+                        close()
+                    }
+                    val strokeStyle = Stroke(width = w * 0.11f, join = StrokeJoin.Round)
+                    val nodeRadius = w * 0.06f
+                    val leftDot = Offset(w * 0.26f, h * 0.36f)
+                    val rightDot = Offset(w * 0.74f, h * 0.62f)
+                    val lineEnd = Offset(w * 0.40f, h * 0.45f)
+                    val lineWidth = w * 0.055f
+
+                    onDrawBehind {
+                        drawPath(
+                            path = shieldPath,
+                            color = shieldColor,
+                            style = strokeStyle
+                        )
+                        drawPath(path = boltPath, color = accentColor)
+                        drawCircle(color = shieldColor, radius = nodeRadius, center = leftDot)
+                        drawCircle(color = accentColor, radius = nodeRadius, center = rightDot)
+                        drawLine(
+                            color = shieldColor,
+                            start = leftDot,
+                            end = lineEnd,
+                            strokeWidth = lineWidth,
+                            cap = StrokeCap.Round
+                        )
+                    }
                 }
-                drawPath(
-                    path = shieldPath,
-                    color = shieldColor,
-                    style = Stroke(width = w * 0.11f, join = StrokeJoin.Round)
-                )
-
-                val boltPath = Path().apply {
-                    moveTo(w * 0.56f, h * 0.23f)
-                    lineTo(w * 0.34f, h * 0.54f)
-                    lineTo(w * 0.52f, h * 0.54f)
-                    lineTo(w * 0.44f, h * 0.79f)
-                    lineTo(w * 0.67f, h * 0.46f)
-                    lineTo(w * 0.49f, h * 0.46f)
-                    close()
-                }
-                drawPath(path = boltPath, color = accentColor)
-
-                drawCircle(
-                    color = shieldColor,
-                    radius = w * 0.06f,
-                    center = Offset(w * 0.26f, h * 0.36f)
-                )
-                drawCircle(
-                    color = accentColor,
-                    radius = w * 0.06f,
-                    center = Offset(w * 0.74f, h * 0.62f)
-                )
-                drawLine(
-                    color = shieldColor,
-                    start = Offset(w * 0.26f, h * 0.36f),
-                    end = Offset(w * 0.40f, h * 0.45f),
-                    strokeWidth = w * 0.055f,
-                    cap = StrokeCap.Round
-                )
-            }
-        }
+        ) {}
     }
 }
 

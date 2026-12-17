@@ -17,7 +17,7 @@ import org.robolectric.RuntimeEnvironment
 class VpnGateRepositoryTest {
 
     @Test
-    fun `parses VPNGate CSV and ranks fastest server first per country`() {
+    fun `parses VPNGate CSV and ranks fastest server first per country`() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val repo = VpnGateRepository(PreferencesRepository(context))
 
@@ -54,6 +54,27 @@ class VpnGateRepositoryTest {
         assertEquals("JP", countries.first().countryCode)
         assertEquals("jp-fast", countries.first().topServers.first().hostName)
         assertEquals("jp-slow", countries.first().topServers[1].hostName)
+    }
+
+    @Test
+    fun `parses mirror CSV header without leading hash prefix`() {
+        val context = RuntimeEnvironment.getApplication()
+        val repo = VpnGateRepository(PreferencesRepository(context))
+
+        val sampleOvpnTcp = Base64.encodeToString(
+            "client\ndev tun\nproto tcp\nremote 203.0.113.77 443\n".toByteArray(),
+            Base64.NO_WRAP
+        )
+
+        val mirrorCsv = """
+            HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,NumVpnSessions,Uptime,TotalUsers,TotalTraffic,LogType,Operator,Message,OpenVPN_ConfigData_Base64
+            sg-mirror-01,203.0.113.77,880000,19,110000000,Singapore,SG,7,150000,320,4000000,2weeks,MirrorOp,,$sampleOvpnTcp
+        """.trimIndent()
+
+        val parsed = repo.parseVpnGateCsv(mirrorCsv)
+        assertEquals(1, parsed.size)
+        assertEquals("SG", parsed.first().countryShort)
+        assertEquals(443, parsed.first().port)
     }
 
     @Test

@@ -124,7 +124,7 @@ fun CountriesScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item(key = UserPreferences.COUNTRY_AUTO) {
+            item(key = UserPreferences.COUNTRY_AUTO, contentType = "auto_card") {
                 val isSelected = uiState.selectedCountryCode == UserPreferences.COUNTRY_AUTO
                 Surface(
                     modifier = Modifier
@@ -172,7 +172,7 @@ fun CountriesScreen(
             }
 
             if (countries.isEmpty() && !uiState.isRefreshingDirectory) {
-                item(key = "empty_state") {
+                item(key = "empty_state", contentType = "empty_state") {
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
                         shape = MaterialTheme.shapes.medium,
@@ -190,8 +190,16 @@ fun CountriesScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(32.dp)
                             )
+                            val emptyMessage = when {
+                                searchQuery.isNotBlank() ->
+                                    "No countries match \"$searchQuery\"."
+                                !uiState.errorMessage.isNullOrBlank() ->
+                                    "Unable to reach directory: ${uiState.errorMessage}"
+                                else ->
+                                    "No public countries loaded yet. Tap below to retry sync."
+                            }
                             Text(
-                                text = "No matching countries found.",
+                                text = emptyMessage,
                                 style = MaterialTheme.typography.bodyLarge
                             )
                             OutlinedButton(onClick = onRefresh) {
@@ -201,7 +209,11 @@ fun CountriesScreen(
                     }
                 }
             } else {
-                items(countries, key = { it.countryCode }) { country ->
+                items(
+                    items = countries,
+                    key = { it.countryCode },
+                    contentType = { "country_card" }
+                ) { country ->
                     val isSelected = uiState.selectedCountryCode.equals(country.countryCode, ignoreCase = true)
                     val isExpanded = expandedCode == country.countryCode
 
@@ -218,7 +230,7 @@ fun CountriesScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item(key = "bottom_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
 }

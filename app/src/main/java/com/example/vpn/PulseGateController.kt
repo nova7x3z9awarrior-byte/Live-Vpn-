@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.service.quicksettings.TileService
+import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import com.example.data.CountrySummary
 import com.example.data.FailoverLogEntry
@@ -35,6 +36,15 @@ import kotlinx.coroutines.launch
 import java.io.StringReader
 import java.util.concurrent.atomic.AtomicLong
 
+@Immutable
+data class TrafficStats(
+    val downloadBytesPerSec: Long = 0L,
+    val uploadBytesPerSec: Long = 0L,
+    val totalInBytes: Long = 0L,
+    val totalOutBytes: Long = 0L
+)
+
+@Immutable
 data class VpnControllerState(
     val hasCompletedSetup: Boolean = false,
     val setupLoaded: Boolean = false,
@@ -50,10 +60,6 @@ data class VpnControllerState(
     val allServers: List<VpnServer> = emptyList(),
     val countries: List<CountrySummary> = emptyList(),
     val isRefreshingDirectory: Boolean = false,
-    val downloadBytesPerSec: Long = 0L,
-    val uploadBytesPerSec: Long = 0L,
-    val totalInBytes: Long = 0L,
-    val totalOutBytes: Long = 0L,
     val connectedSinceEpochMs: Long? = null,
     val failoverLogs: List<FailoverLogEntry> = emptyList(),
     val errorMessage: String? = null
@@ -70,6 +76,10 @@ class PulseGateController(
     private val _state = MutableStateFlow(VpnControllerState())
     val state: StateFlow<VpnControllerState> = _state.asStateFlow()
 
+    private val _trafficStats = MutableStateFlow(TrafficStats())
+    val trafficStats: StateFlow<TrafficStats> = _trafficStats.asStateFlow()
+
+    private var refreshJob: Job? = null
     private var connectJob: Job? = null
     private var watchdogJob: Job? = null
 
@@ -95,19 +105,13 @@ class PulseGateController(
     }
 
     private val byteCountListener = VpnStatus.ByteCountListener { inBytes, outBytes, diffIn, diffOut ->
-        scope.launch {
-            if (_state.value.phase == VpnConnectionPhase.CONNECTED) {
-                val dlRate = (diffIn / 2L).coerceAtLeast(0L)
-                val ulRate = (diffOut / 2L).coerceAtLeast(0L)
-                _state.update {
-                    it.copy(
-                        downloadBytesPerSec = dlRate,
-                        uploadBytesPerSec = ulRate,
-                        totalInBytes = inBytes,
-                        totalOutBytes = outBytes
-                    )
-                }
-            }
+        if (_state.value.phase == VpnConnectionPhase.CONNECTED) {
+            _trafficStats.value = TrafficStats(
+                downloadBytesPerSec = (diffIn / 2L).coerceAtLeast(0L),
+                uploadBytesPerSec = (diffOut / 2L).coerceAtLeast(0L),
+                totalInBytes = inBytes,
+                totalOutBytes = outBytes
+            )
         }
     }
 
@@ -138,9 +142,10 @@ class PulseGateController(
     fun hasVpnPermission(): Boolean = VpnService.prepare(appContext) == null
 
     fun refreshDirectory(forceRefresh: Boolean = true) {
-        if (_state.value.isRefreshingDirectory) return
-        scope.launch {
-            _state.update { it.copy(isRefreshingDirectory = true) }
+        if (!forceRefresh && _state.value.isRefreshingDirectory) return
+        refreshJob?.cancel()
+        refreshJob = scope.launch {
+            _state.update { it.copy(isRefreshingDirectory = true, errorMessage = null) }
             val result = vpnGateRepository.fetchServers(forceRefresh = forceRefresh)
             result.onSuccess { servers ->
                 val countries = vpnGateRepository.buildCountrySummaries(servers)
@@ -157,11 +162,7 @@ class PulseGateController(
                 _state.update {
                     it.copy(
                         isRefreshingDirectory = false,
-                        errorMessage = if (it.allServers.isEmpty()) {
-                            err.message ?: "Unable to fetch public servers"
-                        } else {
-                            it.errorMessage
-                        }
+                        errorMessage = err.message ?: "Unable to reach public VPN directory"
                     )
                 }
                 appendLog("Directory refresh failed: ${err.message ?: "Network error"}", isWarning = true)
@@ -257,8 +258,6 @@ class PulseGateController(
             failedServerIps.clear()
         }
 
-        // Start our own FGS immediately so Android's background/FGS privileges stay valid
-        // throughout network fetch, TCP latency probing, and multi-node auto-failover.
         startKeepAliveForegroundService()
 
         connectJob = scope.launch {
@@ -266,14 +265,11 @@ class PulseGateController(
             val targetCode = currentPrefs.selectedCountryCode
             val targetName = currentPrefs.selectedCountryName
 
+            _trafficStats.value = TrafficStats()
             _state.update {
                 it.copy(
                     phase = VpnConnectionPhase.FETCHING_NODES,
                     errorMessage = null,
-                    downloadBytesPerSec = 0L,
-                    uploadBytesPerSec = 0L,
-                    totalInBytes = 0L,
-                    totalOutBytes = 0L,
                     connectedSinceEpochMs = null
                 )
             }
@@ -288,7 +284,9 @@ class PulseGateController(
 
             if (!userWantsConnected || gen != attemptGeneration) return@launch
 
-            val countries = vpnGateRepository.buildCountrySummaries(servers)
+            val countries = _state.value.countries.ifEmpty {
+                vpnGateRepository.buildCountrySummaries(servers)
+            }
             _state.update {
                 it.copy(
                     allServers = servers,
@@ -343,12 +341,11 @@ class PulseGateController(
         stopOpenVpnEngine()
         stopKeepAliveForegroundService()
 
+        _trafficStats.value = TrafficStats()
         _state.update {
             it.copy(
                 phase = VpnConnectionPhase.DISCONNECTED,
                 activeServer = null,
-                downloadBytesPerSec = 0L,
-                uploadBytesPerSec = 0L,
                 connectedSinceEpochMs = null,
                 errorMessage = null
             )
@@ -369,14 +366,13 @@ class PulseGateController(
         isTransitioningNode = true
         watchdogJob?.cancel()
 
+        _trafficStats.value = TrafficStats()
         _state.update {
             it.copy(
                 phase = if (isFailover) VpnConnectionPhase.AUTO_SWITCHING else VpnConnectionPhase.CONNECTING,
                 activeServer = server,
                 currentCandidateIndex = index,
                 connectedSinceEpochMs = null,
-                downloadBytesPerSec = 0L,
-                uploadBytesPerSec = 0L,
                 errorMessage = null
             )
         }
@@ -406,7 +402,6 @@ class PulseGateController(
             return
         }
 
-        // Allow brief settle window for OpenVPN to replace any prior profile before listening for drops
         scope.launch {
             delay(1800)
             if (generation == attemptGeneration) {
@@ -414,7 +409,6 @@ class PulseGateController(
             }
         }
 
-        // Handshake timeout watchdog: if not connected within 16s, automatically fail over to next fastest
         watchdogJob = scope.launch {
             delay(HANDSHAKE_TIMEOUT_MS)
             if (userWantsConnected &&
@@ -430,11 +424,6 @@ class PulseGateController(
         }
     }
 
-    /**
-     * Parses the OpenVPN profile and launches OpenVPNService with startService() while
-     * PulseGateKeepAliveService holds foreground status—preventing ForegroundServiceDidNotStartInTimeException
-     * caused by OpenVPNService suppressing its notification until LEVEL_CONNECTED.
-     */
     private fun launchOpenVpnProfileSafely(inlineConfig: String, profileLabel: String) {
         val parser = ConfigParser()
         parser.parseConfig(StringReader(inlineConfig))
@@ -454,7 +443,6 @@ class PulseGateController(
         try {
             appContext.startService(startIntent)
         } catch (_: IllegalStateException) {
-            // Fallback if OS temporarily restricted background startService before FGS finished binding
             ContextCompat.startForegroundService(appContext, startIntent)
         }
     }
@@ -466,7 +454,6 @@ class PulseGateController(
     ) {
         if (!userWantsConnected || level == null) return
 
-        // If the user revoked VPN permission in Android System Settings, stop cleanly
         if (!hasVpnPermission()) {
             disconnectWithError("VPN permission was revoked in Android settings.")
             return
@@ -509,8 +496,6 @@ class PulseGateController(
             }
 
             ConnectionStatus.LEVEL_NOTCONNECTED -> {
-                // If OpenVPN's notification "Cancel Connection" button was clicked,
-                // OpenVPNService clears ProfileManager's connected VPN profile before stopping.
                 if (ProfileManager.getLastConnectedVpn() == null &&
                     _state.value.phase == VpnConnectionPhase.CONNECTED
                 ) {
@@ -605,12 +590,11 @@ class PulseGateController(
         stopOpenVpnEngine()
         stopKeepAliveForegroundService()
 
+        _trafficStats.value = TrafficStats()
         _state.update {
             it.copy(
                 phase = VpnConnectionPhase.ERROR,
                 activeServer = null,
-                downloadBytesPerSec = 0L,
-                uploadBytesPerSec = 0L,
                 connectedSinceEpochMs = null,
                 errorMessage = message
             )
